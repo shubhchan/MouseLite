@@ -1,0 +1,7 @@
+<resources>
+    <style name="Theme.MouseLite" parent="Theme.Material3.DayNight.NoActionBar">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="colorPrimary">#6750A4</item>
+    </style>
+</resources>

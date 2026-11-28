@@ -1,0 +1,1 @@
+<resources><style name="Theme.MouseLite" parent="Theme.Material3.DayNight.NoActionBar"><item name="colorPrimary">#D0BCFF</item><item name="android:fontFamily">sans</item></style></resources>
