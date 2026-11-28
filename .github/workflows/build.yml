@@ -36,12 +36,15 @@ jobs:
         shell: cmd
         run: call build-windows.bat
       - name: Sign Windows EXE (if certificate secret is configured)
-        if: ${{ secrets.WINDOWS_CERT_BASE64 != '' }}
         shell: pwsh
         env:
           WINDOWS_CERT_BASE64: ${{ secrets.WINDOWS_CERT_BASE64 }}
           WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
         run: |
+          if ([string]::IsNullOrWhiteSpace($env:WINDOWS_CERT_BASE64)) {
+            Write-Host 'No WINDOWS_CERT_BASE64 secret configured; leaving EXE unsigned.'
+            exit 0
+          }
           $certPath = Join-Path $env:RUNNER_TEMP 'codesign.pfx'
           [IO.File]::WriteAllBytes($certPath, [Convert]::FromBase64String($env:WINDOWS_CERT_BASE64))
           $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" | Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName
@@ -73,8 +76,18 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
+      - id: keys-check
+        env:
+          KEYSTORE_REPO: ${{ secrets.KEYSTORE_REPO }}
+          KEYSTORE_REPO_TOKEN: ${{ secrets.KEYSTORE_REPO_TOKEN }}
+        run: |
+          if [ -n "$KEYSTORE_REPO" ] && [ -n "$KEYSTORE_REPO_TOKEN" ]; then
+            echo "use_repo=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "use_repo=false" >> "$GITHUB_OUTPUT"
+          fi
       - name: Checkout private keystore repo (if configured)
-        if: ${{ secrets.KEYSTORE_REPO != '' && secrets.KEYSTORE_REPO_TOKEN != '' }}
+        if: steps.keys-check.outputs.use_repo == 'true'
         uses: actions/checkout@v6
         with:
           repository: ${{ secrets.KEYSTORE_REPO }}
