@@ -35,6 +35,20 @@ jobs:
       - name: Build Windows x64 EXE
         shell: cmd
         run: call build-windows.bat
+      - name: Sign Windows EXE (if certificate secret is configured)
+        if: ${{ secrets.WINDOWS_CERT_BASE64 != '' }}
+        shell: pwsh
+        env:
+          WINDOWS_CERT_BASE64: ${{ secrets.WINDOWS_CERT_BASE64 }}
+          WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+        run: |
+          $certPath = Join-Path $env:RUNNER_TEMP 'codesign.pfx'
+          [IO.File]::WriteAllBytes($certPath, [Convert]::FromBase64String($env:WINDOWS_CERT_BASE64))
+          $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" | Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName
+          if (-not $signtool) { throw 'signtool.exe not found' }
+          & $signtool sign /f $certPath /p $env:WINDOWS_CERT_PASSWORD /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 release\MouseLite.exe
+          & $signtool verify /pa release\MouseLite.exe
+          Remove-Item -Force $certPath
       - uses: actions/upload-artifact@v4
         with:
           name: mouselite-windows
@@ -59,11 +73,37 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
-      - name: Build installable APK
+      - name: Checkout private keystore repo (if configured)
+        if: ${{ secrets.KEYSTORE_REPO != '' && secrets.KEYSTORE_REPO_TOKEN != '' }}
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ secrets.KEYSTORE_REPO }}
+          token: ${{ secrets.KEYSTORE_REPO_TOKEN }}
+          path: .private-keys
+      - name: Build signed release APK
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          KEYSTORE_FILE: ${{ secrets.ANDROID_KEYSTORE_FILE || 'mouselite-release.jks' }}
         run: |
-          gradle -p android :app:assembleDebug --no-daemon
+          set -euo pipefail
+          KEYSTORE_PATH="$RUNNER_TEMP/release.jks"
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_PATH"
+          elif [ -f ".private-keys/$KEYSTORE_FILE" ]; then
+            cp ".private-keys/$KEYSTORE_FILE" "$KEYSTORE_PATH"
+          else
+            echo "::error::No Android signing key found. Set ANDROID_KEYSTORE_BASE64 (or KEYSTORE_REPO + KEYSTORE_REPO_TOKEN) in GitHub Repository Secrets."
+            exit 1
+          fi
+          export KEYSTORE_PATH
+          gradle -p android :app:assembleRelease --no-daemon
+          rm -f "$KEYSTORE_PATH"
+          rm -rf .private-keys
           mkdir -p release
-          cp android/app/build/outputs/apk/debug/app-debug.apk release/MouseLite.apk
+          cp android/app/build/outputs/apk/release/app-release.apk release/MouseLite.apk
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose release/MouseLite.apk
       - uses: actions/upload-artifact@v4
         with:
@@ -98,7 +138,7 @@ jobs:
           set -euo pipefail
           test -s release/MouseLite.exe
           test -s release/MouseLite.apk
-          printf 'Source commit: %s\nWorkflow run: %s (attempt %s)\nAndroid: debug-signed APK\nWindows: unsigned x64 EXE\n' "$GITHUB_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" > release/BUILD-INFO.txt
+          printf 'Source commit: %s\nWorkflow run: %s (attempt %s)\nAndroid: release-signed APK\nWindows: x64 EXE\n' "$GITHUB_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" > release/BUILD-INFO.txt
           rm -f release/MouseLite.zip
           zip -q release/MouseLite.zip release/MouseLite.exe release/MouseLite.apk release/BUILD-INFO.txt
           (cd release && sha256sum MouseLite.exe MouseLite.apk MouseLite.zip > SHA256SUMS.txt && sha256sum -c SHA256SUMS.txt)
@@ -116,7 +156,7 @@ jobs:
             release/MouseLite.exe release/MouseLite.apk release/MouseLite.zip \
             release/SHA256SUMS.txt release/BUILD-INFO.txt \
             --target "$GITHUB_SHA" --title "Mouse Lite build ${GITHUB_RUN_NUMBER}.${GITHUB_RUN_ATTEMPT}" \
-            --notes "Automated test build from $GITHUB_SHA. Windows x64 EXE is unsigned. Android APK is debug-signed; updates may require uninstalling the previous APK. USB/Wireless ADB requires Google's platform-tools separately." \
+            --notes "Automated release build from $GITHUB_SHA. Android APK is release-signed. USB/Wireless ADB requires Google's platform-tools separately." \
             --latest
       - name: Commit generated release folder to main
         run: |
