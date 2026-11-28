@@ -1,0 +1,4 @@
+Source commit: e2154f95fbe6af7a60450574b1e6aa54b29dab40
+Workflow run: 46160429732 (attempt 2)
+Android: release-signed APK
+Windows: x64 EXE
